@@ -17,4 +17,5 @@ case "$BOARD" in
     ;;
   menuconfig) "${M[@]}" menuconfig ;;
   savedefconfig) "${M[@]}" savedefconfig BR2_DEFCONFIG="$ROOT/configs/shortnsweet_rpi3_defconfig" ;;
+    make) shift; "${M[@]}" "$@" ;;
 esac
