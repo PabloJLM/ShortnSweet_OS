@@ -22,7 +22,9 @@ Buildroot se mantiene separado de tu trabajo. Tu trabajo vive en un arbol extern
 
 ## 1. Preparar el entorno
 
-Ubuntu en WSL2. El proyecto debe vivir en el disco de Linux (`~/`), no en `/mnt/c`, porque Buildroot necesita ext4 (mayusculas/minusculas, permisos y velocidad).
+Ubuntu/Kubuntu. El proyecto debe vivir en un disco con ext4 (por ejemplo `~/`), porque Buildroot necesita mayusculas/minusculas, permisos y velocidad.
+
+> **Nota: cambio de WSL2 a Kubuntu nativo.** Esta guia se empezo en Ubuntu sobre WSL2 (Windows). Cuando llegue el momento de depurar graficos, QEMU y las SD, me pase a **Kubuntu nativo por comodidad**: sin PATH de Windows con espacios, sin rutas `/mnt/c`, sin `diskpart` ni Etcher en Windows (la SD se graba y se revisa directo desde Linux) y sin desfases de reloj tras suspender. WSL ya no existe en mi equipo, asi que las capturas anteriores al cambio (secciones 1 a 19 y la 20) son de WSL; los comandos son los mismos en Linux nativo. Los problemas propios de WSL estan marcados como *(solo WSL, historico)*.
 
 Dependencias (manual, cap. 2):
 
@@ -135,9 +137,9 @@ Tamano y tiempo estimados: descargas 1 a 2 GB, 8 a 12 GB de disco, imagen de 150
 
 ## 6. Errores encontrados
 
-**PATH con espacios.** Mensaje: `Your PATH contains spaces, TABs, and/or newline (\n) characters.` WSL agrega el PATH de Windows (con `Program Files`). Solucion: la linea `export PATH=...` de `build.sh`, que quita las entradas con espacios.
+**PATH con espacios** *(solo WSL, historico)*. Mensaje: `Your PATH contains spaces, TABs, and/or newline (\n) characters.` WSL agrega el PATH de Windows (con `Program Files`). Solucion: la linea `export PATH=...` de `build.sh`, que quita las entradas con espacios.
 
-**Clock skew detected.** El reloj de WSL va desfasado (suele pasar tras suspender la laptop). `sudo hwclock -s` y relanzar; Buildroot continua donde quedo.
+**Clock skew detected** *(solo WSL, historico)*. El reloj de WSL va desfasado (suele pasar tras suspender la laptop). `sudo hwclock -s` y relanzar; Buildroot continua donde quedo.
 
 **Descarga lenta.** `wget` desde savannah.gnu.org puede tardar; Buildroot reintenta y usa espejos.
 
@@ -452,7 +454,7 @@ Leccion: nunca borrar archivos de un paquete a mano; usar `<paquete>-dirclean` y
 
 **`scripts/build.sh make` no hace nada.** La linea del `case` se pego en la terminal en vez de en el archivo; hay que editar `build.sh` antes de `esac`.
 
-**SD de 32 MB / "writer process ended unexpectedly" (Etcher) / "Error verificando la escritura" (Imager).** Tabla de particiones residual o SD danada o falsa. Limpiar con `diskpart` (un comando por linea; revisar que es el disco correcto, el Disco 0 es el de la laptop):
+**SD de 32 MB / "writer process ended unexpectedly" (Etcher) / "Error verificando la escritura" (Imager).** Tabla de particiones residual o SD danada o falsa. En Linux nativo se limpia con `lsblk` (identificar la SD) y `sudo wipefs -a /dev/sdX`; en Windows se uso `diskpart` *(historico)* (un comando por linea; revisar que es el disco correcto, el Disco 0 es el de la laptop):
 
     diskpart
     list disk
@@ -488,7 +490,7 @@ Errores vistos:
       ls ~/shortnsweet-build/output/images/rpi-firmware/overlays | grep -i vc4-kms
       cat ~/shortnsweet-build/output/images/rpi-firmware/config.txt
 
-  (Este punto sigue **abierto**.)
+  (Este punto sigue **abierto** en la RPi3; en QEMU ya funciona, ver seccion 21.)
 
 ## 18. Lecturas de apoyo
 
@@ -498,11 +500,196 @@ Articulo de PQ Angels sobre Embedded Linux (misma secuencia de etapas, generico)
 
 ## 19. Siguientes pasos
 
-1. Resolver `/dev/dri` y lograr Weston en la RPi3.
-2. Probar la capa de usuario sin hardware con QEMU (`qemu_aarch64_virt_defconfig`).
-3. Arranque automatico de Weston y un `weston.ini` con fondo y lanzador.
-4. Paquete propio en `package/`.
-5. Segunda defconfig para la Orange Pi Zero 3.
+1. Llevar a la RPi3 lo que ya funciona en QEMU (seccion 21) y resolver `/dev/dri` ahi.
+2. Arranque automatico de Weston y un `weston.ini` con fondo y lanzador.
+3. Paquete propio en `package/`.
+4. Segunda defconfig para la Orange Pi Zero 3.
+
+## 20. QEMU aarch64: probar la capa grafica sin hardware (ultimo trabajo en WSL)
+
+Para depurar Weston sin esperar a grabar la SD, se arma una segunda configuracion para la maquina virtual `virt` de QEMU. Sirve para comprobar `eudev`, Mesa y Weston en software (`swrast`), sin tocar la RPi. Esta seccion es lo ultimo que se hizo en WSL antes de pasarme a Kubuntu; las capturas son de esa etapa.
+
+### 20.1 Instalar QEMU y partir de la defconfig base
+
+    sudo apt install -y qemu-system-arm
+
+![Instalar QEMU](img/48-qemu-instalar-apt.png)
+
+Se usa un directorio de salida aparte (`output-qemu`) para no mezclarlo con el de la RPi:
+
+    scripts/build.sh make O=~/shortnsweet-build/output-qemu BR2_EXTERNAL=~/ShortnSweet qemu_aarch64_virt_defconfig
+
+![defconfig base](img/49-qemu-defconfig-base.png)
+
+    scripts/build.sh make O=~/shortnsweet-build/output-qemu BR2_EXTERNAL=~/ShortnSweet menuconfig
+
+![menuconfig](img/50-qemu-menuconfig-cmd.png)
+
+![Menu principal](img/51-qemu-menu-principal.png)
+
+### 20.2 eudev para tener `/dev/dri`
+
+`System configuration` -> `/dev management` -> **Dynamic using devtmpfs + eudev**.
+
+![System configuration](img/52-qemu-system-config.png)
+
+![eudev](img/53-qemu-dev-eudev.png)
+
+### 20.3 Mesa3D con renderizado por software
+
+Primero el toolchain necesita C++ (`Toolchain` -> `Enable C++ support`), porque Mesa lo exige:
+
+![C++ antes](img/57-qemu-toolchain-cpp-prev.png)
+
+![C++ activado](img/58-qemu-toolchain-cpp.png)
+
+Luego `Target packages` -> `Graphic libraries and applications`:
+
+![Menu graficas](img/54-qemu-menu-graficas.png)
+
+![Lista](img/55-qemu-graficas-lista.png)
+
+![Weston sin marcar](img/56-qemu-graficas-weston.png)
+
+Marcar `mesa3d`:
+
+![mesa3d](img/59-qemu-mesa3d-marcar.png)
+
+Dentro de mesa3d: **Gallium swrast driver** (render por CPU, no hay GPU en QEMU) y, mas abajo, **OpenGL EGL** y **OpenGL ES**:
+
+![submenu](img/60-qemu-mesa3d-submenu.png)
+
+![swrast](img/61-qemu-mesa3d-swrast.png)
+
+![EGL y ES](img/62-qemu-mesa3d-egl-es.png)
+
+### 20.4 Weston y fuentes
+
+`weston` con el compositor DRM por defecto:
+
+![Weston antes](img/63-qemu-weston-prev.png)
+
+![Weston opciones](img/64-qemu-weston-opciones.png)
+
+Fuentes y cursores (`Fonts, cursors, icons, sounds and themes`): DejaVu y los cursores.
+
+![Menu fuentes](img/65-qemu-fuentes-menu.png)
+
+![DejaVu](img/66-qemu-fuentes-dejavu.png)
+
+### 20.5 Tamano del rootfs
+
+La base de QEMU trae 60 MB de rootfs, insuficiente con Mesa y Weston. Se sube a 1 GB (`Filesystem images` -> `exact size`):
+
+![60M](img/67-qemu-rootfs-60m.png)
+
+![1G](img/68-qemu-rootfs-1g.png)
+
+Verificacion de lo elegido en el `.config`:
+
+    grep -E "WESTON=|MESA3D=|MESA3D_GALLIUM_DRIVER_SWRAST|MESA3D_OPENGL_E|EUDEV=|DEJAVU=|EXT2_SIZE|TOOLCHAIN_BUILDROOT_CXX" ~/shortnsweet-build/output-qemu/.config
+
+![grep](img/69-qemu-grep-verificacion.png)
+
+### 20.6 Compilar y problemas
+
+    scripts/build.sh make O=~/shortnsweet-build/output-qemu BR2_EXTERNAL=~/ShortnSweet 2>&1 | tee -a ~/build-qemu.log
+
+Los avisos `_FORTIFY_SOURCE redefined` (`<command-line>: note: this is the location of the previous definition`) son inofensivos: el build sigue.
+
+![Avisos FORTIFY](img/70-qemu-warnings-fortify.png)
+
+**Suspension del equipo.** Si la laptop se suspende en medio del build, este se interrumpe o el reloj se desfasa. En Windows se ajustaron los tiempos de suspension (captura historica); en Kubuntu conviene desactivar la suspension automatica mientras compila (Preferencias del sistema -> Ahorro de energia) o lanzar el build con `systemd-inhibit --what=sleep make ...`.
+
+![Suspension en Windows](img/71-windows-suspension.png)
+
+**`kmod`: `Error: duplicate filename '0001-fix-O_CLOEXEC.patch'`.** Estado roto del paquete al reanudar. Solucion, sin borrar nada a mano:
+
+    scripts/build.sh make O=~/shortnsweet-build/output-qemu BR2_EXTERNAL=~/ShortnSweet kmod-dirclean
+
+y relanzar el build (misma leccion que en la seccion 16).
+
+![Error kmod](img/72-qemu-error-kmod.png)
+
+### 20.7 Resultado: login por consola serial
+
+El build termino y la imagen arranco en QEMU hasta el prompt de `buildroot login: root` (eudev arranco: `Populating /dev using udev`; red por DHCP `10.0.2.15`).
+
+![Login serial](img/73-qemu-login-serial.png)
+
+Pendiente: arrancar QEMU con ventana grafica, comprobar `/dev/dri` y probar `weston --backend=drm`.
+
+### 20.8 Recuperar la defconfig de QEMU en Kubuntu
+
+Al migrar a Kubuntu, `configs/shortnsweet_qemu_defconfig` y `board/qemu/` (con su `linux.fragment`) **no estaban en el repo** y se perdieron con WSL. Se regeneraron con `savedefconfig` a partir del `.config` que quedo en `output-qemu`, y `board/qemu/linux.fragment` se recreo con lo necesario para el video virtual:
+
+    CONFIG_DRM=y
+    CONFIG_DRM_VIRTIO_GPU=y
+    CONFIG_DRM_FBDEV_EMULATION=y
+    CONFIG_FRAMEBUFFER_CONSOLE=y
+    CONFIG_INPUT_EVDEV=y
+    CONFIG_VIRTIO_INPUT=y
+    CONFIG_USB_HID=y
+
+    scripts/build.sh make O=$HOME/shortnsweet-build/output-qemu BR2_EXTERNAL=$PWD savedefconfig BR2_DEFCONFIG=$PWD/configs/shortnsweet_qemu_defconfig
+
+![savedefconfig](img/74-qemu-savedefconfig.png)
+
+Ademas se quito `BR2_PACKAGE_QT5=y`, que se habia activado sin querer: no se usa y alargaba el build por horas. Se cargo la defconfig y se retomo el build (`shortnsweet_qemu_defconfig`, luego `make` sin objetivo); lo ya compilado se conserva.
+
+![Build final](img/75-qemu-build-final.png)
+
+## 21. Weston funcionando en QEMU
+
+### 21.1 Arrancar la VM: consola en Konsole, pantalla en QEMU
+
+La idea es usar la terminal de Kubuntu como teclado y consola (se puede copiar y pegar) y la ventana de QEMU como pantalla de la VM. `console=ttyAMA0` va **de ultimo** en `-append` para que el login salga por el serial (la terminal), y `-display sdl` evita que la ventana GTK corte la ultima linea:
+
+    cd ~/shortnsweet-build/output-qemu/images
+    qemu-system-aarch64 -M virt -cpu cortex-a53 -m 1G -smp 2 -kernel Image \
+      -append "rootwait root=/dev/vda console=tty0 console=ttyAMA0" \
+      -serial stdio -monitor none \
+      -device virtio-gpu-pci,xres=1024,yres=640 -device virtio-keyboard-pci -device virtio-mouse-pci \
+      -display sdl -netdev user,id=eth0 -device virtio-net-device,netdev=eth0 \
+      -drive file=rootfs.ext4,if=none,format=raw,id=hd0 -device virtio-blk-device,drive=hd0
+
+![Comando de arranque](img/76-qemu-comando-arranque.png)
+
+A la izquierda la terminal (login `root`, sin contrasena) y a la derecha la ventana de QEMU con el log del kernel:
+
+![Login en Konsole](img/77-qemu-login-konsole.png)
+
+Notas: `-monitor none` evita entrar sin querer al monitor de QEMU con `Ctrl+A` y luego `C` (`mon:stdio` lo permite); el aviso `recovery required on readonly filesystem` es ext4 reparandose tras un cierre sucio, usar `poweroff` para evitarlo. Para soltar el raton de la ventana, `Ctrl+Alt+G`.
+
+### 21.2 `/dev/dri`
+
+![/dev/dri](img/81-qemu-dev-dri.png)
+
+    ls /dev/dri            # card0  renderD128
+    dmesg | grep -iE "drm|virtio_gpu"
+
+Aparece `virtio_gpu` y `fb0`: el punto abierto de la seccion 17 queda resuelto en QEMU, con eudev, DRM y Mesa.
+
+### 21.3 Weston
+
+    mkdir -p /run/user/0 && chmod 700 /run/user/0 && export XDG_RUNTIME_DIR=/run/user/0 && weston --backend=drm --renderer=pixman
+
+`--renderer=pixman` porque la GPU virtual no tiene aceleracion 3D (`-virgl`): el dibujo va por CPU.
+
+![Log de Weston](img/78-weston-arranque-log.png)
+
+Weston 14.0.1 carga `drm-backend.so`, abre el asiento con libseat y arranca `weston-desktop-shell`. En la ventana de QEMU aparece el escritorio, con la barra superior, el reloj y el icono de terminal:
+
+![Escritorio de Weston](img/79-weston-escritorio.png)
+
+Avisos que no impiden nada (se corrigen despues):
+
+- `could not load cursor 'dnd-move'/'dnd-copy'/'dnd-none'`: falta un tema de cursores completo.
+- `xkbcommon: couldn't find a Compose file for locale "C"`: falta la locale; solo desactiva las secuencias compuestas.
+
+![Avisos](img/80-weston-avisos-cursor-xkb.png)
+
+Siguiente: `weston.ini` propio (fondo de Sabrina, lanzador), arranque automatico de Weston y llevarlo a la RPi3.
 
 ## Glosario
 
