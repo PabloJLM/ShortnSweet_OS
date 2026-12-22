@@ -1,0 +1,11 @@
+#!/bin/sh
+case "$1" in
+  start)
+    mkdir -p /run/user/0 && chmod 700 /run/user/0
+    export XDG_RUNTIME_DIR=/run/user/0
+    weston --backend=drm --renderer=pixman --log=/var/log/weston.log &
+    ;;
+  stop)
+    killall weston
+    ;;
+esac
